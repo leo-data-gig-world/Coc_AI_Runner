@@ -163,8 +163,8 @@ CONDUCT_LAST = ("Never write the player character's words, thoughts, feelings or
                 "the world and other characters, and stop at a moment of choice or tension.")
 
 
-def last_rules(state, text: str) -> str:
-    return f"{text}\n\n{language_block(state.language)}\n{CONDUCT_LAST}"
+def last_rules(state, text: str, conduct: str = CONDUCT_LAST) -> str:
+    return f"{text}\n\n{language_block(state.language)}\n{conduct}"
 
 
 GOD_MODE_BLOCK = """=== GOD MODE (ACTIVE) ===

@@ -111,7 +111,7 @@ loyalties above, and let your history colour what you notice.
             msgs.append({"role": role, "content": content})
         cue = (f"Respond to what was just said, {char.name}." if mode == "talk"
                else f"It is your moment to act, {char.name}.")
-        msgs.append({"role": "user", "content": last_rules(state, cue)})   # language and conduct go last
+        msgs.append({"role": "user", "content": last_rules(state, cue, "Never write the player character's words, thoughts, feelings or decisions.")})   # language and conduct go last
 
         raw = check_llm(self.llm.chat(msgs, system_prompt=self._system_prompt(char, state, mode),
                                       temperature=0.8, max_tokens=350))
