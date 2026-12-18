@@ -36,5 +36,7 @@ RESEARCH QUERY: {query}"""
 
         from core.keeper import language_block
         system_prompt = SYSTEM_PROMPT + "\n\n" + language_block(state.language)
-        return self.llm.chat([{"role": "user", "content": prompt}],
-                             system_prompt=system_prompt, temperature=0.8, max_tokens=400) or ""
+        handout = self.llm.chat([{"role": "user", "content": prompt}],
+                                system_prompt=system_prompt, temperature=0.8, max_tokens=400)
+        # chat() reports a failure as a marked string: that is no handout, so the story gets nothing
+        return "" if not handout or handout.startswith("[SYSTEM ERROR]") else handout

@@ -494,18 +494,21 @@ class Engine:
         if self._researcher is None:
             self._researcher = Researcher(self.util_llm)
         handout = self._researcher.consult(query, self.state, self.campaign, use_web=use_web)
-        self.state.messages.append({"role": "researcher", "name": "Archives", "content": handout})
+        if handout:     # a failed lookup is no handout: nothing goes into the story
+            self.state.messages.append({"role": "researcher", "name": "Archives", "content": handout})
         self.state.save()
         return handout
 
     # ---------- internals ----------
-    def _keeper_cycle_steps(self, input_text: str, allow_companions: bool = True):
+    def _keeper_cycle_steps(self, input_text: str, allow_companions: bool = True, length: bool = True):
         """Keeper turns until no auto-resolvable roll remains. Yields between beats.
-        Sets pending_roll / pending_minigame and returns when it needs the player."""
+        Sets pending_roll / pending_minigame and returns when it needs the player.
+        length=False: the message already says how long the reply must be."""
         actors_requested = []
         for _ in range(MAX_KEEPER_CYCLES):
             rule, self._player_acted = self._player_acted, False
-            narrative, ctrl = yield from self.keeper.respond_steps(self.state, input_text, rule=rule)
+            narrative, ctrl = yield from self.keeper.respond_steps(self.state, input_text, rule=rule,
+                                                                   length=length)
             if self.keeper.local:
                 self.keeper.bookkeep(self.state, narrative, ctrl, self.util_llm)
             if narrative:
@@ -692,7 +695,8 @@ class Engine:
         if st.companion_style == "player":
             wrap += (" Keep it tight — 1-3 sentences. Do NOT expand their actions into prose or add "
                      "dialogue for them; they are players who speak for themselves.")
-        yield from self._keeper_cycle_steps(wrap, allow_companions=False)
+        # "1-3 sentences" is that reply's length: the reply-length note would contradict it
+        yield from self._keeper_cycle_steps(wrap, allow_companions=False, length=st.companion_style != "player")
 
     def _finish_turn(self):
         if not self.state.pending_roll and not self.state.pending_minigame and not self.state.ending:

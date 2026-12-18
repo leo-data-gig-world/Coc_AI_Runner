@@ -322,6 +322,20 @@ def remove_model(body: ModelIn):
     return {"ok": True}
 
 
+def _warm_ollama(provider: str, model: str):
+    """Load the model into the GPU now, so the first turn doesn't wait for it. Never blocks, never fails."""
+    if provider != "ollama" or not model or mock():
+        return
+
+    def go():
+        try:
+            requests.post(f"{ollama_base()}/api/generate",
+                          json={"model": model, "prompt": "", "keep_alive": "30m"}, timeout=900)
+        except requests.RequestException:
+            pass
+    threading.Thread(target=go, daemon=True).start()
+
+
 class LLMIn(BaseModel):
     provider: str
     model: str
@@ -342,6 +356,7 @@ def set_llm(body: LLMIn):
             raise HTTPException(400, str(e))
         _guarded(lambda: ENGINE.set_llm(main, util))
     LLM_CFG.update(cfg)
+    _warm_ollama(cfg["provider"], cfg["model"])
     SETTINGS.write_text(json.dumps(LLM_CFG, ensure_ascii=False, indent=2), encoding="utf-8")
     return LLM_CFG
 
@@ -415,6 +430,7 @@ def start(body: StartIn):
         except (OSError, campaign_mod.CampaignValidationError) as e:
             raise HTTPException(400, f"Could not load this campaign or save: {e}")
         ENGINE = Engine(state, llm=main, util_llm=util)
+        _warm_ollama(LLM_CFG["provider"], LLM_CFG["model"])
     _guarded(go)
     return game_view()
 
@@ -429,13 +445,15 @@ class SettingsIn(BaseModel):
     god_mode: bool | None = None
     party_mode: str | None = None
     companion_style: str | None = None
+    reply_length: str | None = None
 
 
 @app.patch("/api/game/settings")
 def settings(body: SettingsIn):
     e = engine()
     allowed = {"language": set(LANGUAGE_LABELS), "party_mode": {"solo", "keeper", "active"},
-               "companion_style": {"player", "cinematic"}, "god_mode": {True, False}}
+               "companion_style": {"player", "cinematic"}, "reply_length": {"short", "normal", "long"},
+               "god_mode": {True, False}}
     for k, v in body.model_dump(exclude_none=True).items():
         if v not in allowed[k]:
             raise HTTPException(400, f"Bad {k}: {v!r}")

@@ -67,4 +67,14 @@ assert c.minigame is None
 n, _ = parse_response("The sea churns. What do you do? ```\n")
 assert n == "The sea churns. What do you do?", n
 
+# 10. our own stage directions, copied back by a weaker model, never reach the story
+n, _ = parse_response("The lamp gutters.\n(The rules call for a Spot Hidden roll. Narrate only up to the "
+                      "moment of tension, then STOP. Do not say how it turns out.)\nSomething waits below.")
+assert n == "The lamp gutters.\nSomething waits below.", n
+n, _ = parse_response("The lamp gutters.\n(Your character is not alone.)\nSomething waits below.")
+assert n == "The lamp gutters.\nSomething waits below.", n
+n, _ = parse_response("The lamp gutters.\nNote: The party is in the cellar, and the light is failing.\n"
+                      "Something waits below.")
+assert n == "The lamp gutters.\nSomething waits below.", n
+
 print("test_keeper_parser: all checks passed")

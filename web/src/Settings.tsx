@@ -156,6 +156,9 @@ export default function Settings({ ctx, onClose }: { ctx: Ctx; onClose: () => vo
           <h3>{t("This game")}</h3>
           <label>{t("Language")}</label>
           <Seg options={Object.keys(meta.languages)} value={st.language} labels={meta.languages} onChange={(v) => patch({ language: v })} />
+          <label>{t("Reply length")}</label>
+          <Seg options={["short", "normal", "long"]} value={st.reply_length}
+            labels={{ short: t("Short"), normal: t("Normal"), long: t("Long") }} onChange={(v) => patch({ reply_length: v })} />
           <label>{t("AI companions")}</label>
           <Seg options={["solo", "keeper", "active"]} value={st.party_mode}
             labels={{ solo: t("Narrated by Keeper"), keeper: t("Act when called"), active: t("Act every turn") }} onChange={(v) => patch({ party_mode: v })} />
