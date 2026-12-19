@@ -3,14 +3,17 @@ Usage: python cli_play.py [campaign.yaml] [--mock]
 Commands: /roll  /negotiate <text>  /switch <char_id> human|ai  /chars  /log  /quit
 --mock uses a scripted fake LLM (no API key needed) to exercise the whole loop offline.
 """
+import json
 import sys
 from pathlib import Path
 
 from core import campaign as campaign_mod
 from core.engine import Engine, new_game
 from core.game_state import GameState, save_exists
+from core.llm_client import LLMClient
 
 CAMPAIGNS = Path("data/campaigns")
+SETTINGS = Path("data/settings.json")   # the brain picked in the app; wins over .env, as in server/app.py
 
 
 class MockLLM:
@@ -102,6 +105,20 @@ def pick_campaign():
     return files[0]
 
 
+def make_llms():
+    """(main, util) for the brain picked in the app, built as server/app.py builds it. No settings
+    file: (None, None), so the engine keeps its own default — LLMClient() from .env, as before."""
+    if not SETTINGS.exists():
+        return None, None
+    cfg = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    if not cfg.get("model"):
+        sys.exit("No model picked yet. Pick a brain in the app's Settings.")
+    main = LLMClient(provider=cfg.get("provider"), model_name=cfg["model"])
+    util = (LLMClient(provider=cfg.get("util_provider") or cfg.get("provider"), model_name=cfg["util_model"])
+            if cfg.get("util_model") else None)
+    return main, util
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     mock = "--mock" in sys.argv
@@ -113,7 +130,11 @@ def main():
     else:
         state = new_game(camp_path)
 
-    engine = Engine(state, llm=MockLLM() if mock else None)
+    if mock:
+        llm = util = MockLLM()
+    else:
+        llm, util = make_llms()
+    engine = Engine(state, llm=llm, util_llm=util)
     print(f"\n=== {engine.campaign.title} [{engine.system.label}] ===\n")
     print(state.messages[-1]["content"], "\n")
 

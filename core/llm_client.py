@@ -98,6 +98,11 @@ def ollama_base(base_url=None) -> str:
     return base[:-3].rstrip("/") if base.endswith("/v1") else base
 
 
+def is_local(llm) -> bool:
+    """A local model, run through Ollama: the one test the Keeper's local-model rules key on (core/keeper.py)."""
+    return getattr(llm, "provider", "") == "ollama"
+
+
 class LLMError(Exception):
     """The model could not answer. The turn stops; nothing is written into the story."""
 
@@ -358,21 +363,3 @@ class LLMClient:
         )
         
         return completion.choices[0].message.content
-
-    def check_connection(self):
-        """Simple ping to verify connectivity."""
-        try:
-            if self.provider in ("ollama", "claude_cli"):
-                return not self.chat([{"role": "user", "content": "Ping"}], max_tokens=4).startswith("[SYSTEM ERROR]")
-            if self.provider == "google":
-                self.client.models.generate_content(model=self.model_name, contents="Ping")
-            else:
-                self.client.chat.completions.create(
-                    model=self.model_name,
-                    messages=[{"role": "user", "content": "Ping"}],
-                    max_tokens=1
-                )
-            return True
-        except Exception as e:
-            logger.error(f"Connection Check Failed: {e}")
-            return False
