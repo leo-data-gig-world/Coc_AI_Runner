@@ -63,13 +63,14 @@ def maybe_compact(state, llm) -> bool:
     """Fold the oldest messages into state.summary when the transcript grows. Returns True if compacted."""
     if len(state.messages) <= COMPACT_THRESHOLD:
         return False
-    batch, state.messages = state.messages[:COMPACT_BATCH], state.messages[COMPACT_BATCH:]
-    state.messages_archive.extend(batch)
+    batch = state.messages[:COMPACT_BATCH]
     events = "\n".join(f"[{m['role']}{':' + m['name'] if m.get('name') else ''}] {m['content']}" for m in batch)
     prompt = f"EXISTING CHRONICLE:\n{state.summary or '(none yet)'}\n\nNEW EVENTS:\n{events}"
     result = llm.chat([{"role": "user", "content": prompt}],
                       system_prompt=SUMMARIZE_PROMPT, temperature=0.3, max_tokens=500)
-    if result and not result.startswith("[SYSTEM ERROR]"):
-        state.summary = result.strip()
-    # ponytail: on LLM failure the batch stays archived but unsummarized — acceptable loss, facts live in state
+    if not result or result.startswith("[SYSTEM ERROR]"):
+        return False    # nothing moved: the batch stays in the transcript and is summarized next time
+    state.messages = state.messages[COMPACT_BATCH:]
+    state.messages_archive.extend(batch)
+    state.summary = result.strip()
     return True

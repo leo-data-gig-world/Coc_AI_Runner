@@ -17,7 +17,7 @@ export type PendingPush = PendingRoll & { roll: number; need: number; luck_cost:
 export type Payload = Record<string, any> & { type: string }
 export type State = {
   scene_id: string; characters: Character[]; active_character_id: string
-  party_mode: string; language: string; god_mode: boolean; companion_style: string
+  party_mode: string; language: string; god_mode: boolean; companion_style: string; reply_length: string
   turn_count: number; summary: string
   messages: Message[]; messages_archive: Message[]
   pending_roll: PendingRoll | null; pending_minigame: Payload | null; pending_push: PendingPush | null

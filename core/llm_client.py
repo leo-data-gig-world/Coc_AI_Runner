@@ -68,7 +68,29 @@ PROVIDERS = ["ollama", "claude_cli", "openrouter", "google"]
 
 CLAUDE_MODELS = ["sonnet", "opus", "haiku"]
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "16384"))   # Ollama's default 4096 would cut off the Keeper's prompt
+OLLAMA_REPEAT_PENALTY = float(os.getenv("OLLAMA_REPEAT_PENALTY", "1.1"))   # local models loop without it
+OLLAMA_TOP_P = float(os.getenv("OLLAMA_TOP_P", "0.95"))
+OLLAMA_MIN_P = float(os.getenv("OLLAMA_MIN_P", "0.05"))
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")     # a big model stays loaded between turns
 _THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
+_THINK_TAG = "<think>"
+
+
+def _shown(buf: str):
+    """(what to show now, what waits, did a block close at the very end) while a reply streams: an
+    open <think> block, or a tag a chunk cut in half, waits for its end."""
+    kept, last = [], 0
+    for m in _THINK_RE.finditer(buf):     # the non-streaming strip, over what has arrived so far
+        kept.append(buf[last:m.start()])
+        last = m.end()
+    kept.append(buf[last:])
+    rest = "".join(kept)
+    edge = bool(last) and last == len(buf)    # a block closed at the very end: the whitespace after it may still come
+    i = rest.find(_THINK_TAG)
+    if i >= 0:
+        return rest[:i], rest[i:], False
+    n = max((k for k in range(1, len(_THINK_TAG)) if rest.endswith(_THINK_TAG[:k])), default=0)
+    return ((rest[:-n], rest[-n:]) if n else (rest, "")) + (edge,)
 
 
 def ollama_base(base_url=None) -> str:
@@ -195,7 +217,9 @@ class LLMClient:
             system_prompt = (system_prompt or "") + " /no_think"
         msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + messages
         body = {"model": self.model_name, "messages": msgs, "stream": False, "think": False,
-                "options": {"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens}}
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+                "options": {"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens,
+                            "repeat_penalty": OLLAMA_REPEAT_PENALTY, "top_p": OLLAMA_TOP_P, "min_p": OLLAMA_MIN_P}}
         if json_mode:
             body["format"] = "json"
         r = requests.post(f"{self.base}/api/chat", json=body, timeout=900)
@@ -235,15 +259,26 @@ class LLMClient:
                     system_prompt = (system_prompt or "") + " /no_think"
                 msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + clean
                 body = {"model": self.model_name, "messages": msgs, "stream": True, "think": False,
-                        "options": {"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens}}
+                        "keep_alive": OLLAMA_KEEP_ALIVE,
+                        "options": {"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX, "num_predict": max_tokens,
+                                    "repeat_penalty": OLLAMA_REPEAT_PENALTY, "top_p": OLLAMA_TOP_P, "min_p": OLLAMA_MIN_P}}
                 with requests.post(f"{self.base}/api/chat", json=body, stream=True, timeout=(10, 900)) as r:
                     if r.status_code != 200:
                         raise RuntimeError(f"Ollama {r.status_code}: {r.text[:200]}")
+                    hold, closed = "", False   # <think> tags the model writes anyway: nothing of them shows
                     for line in r.iter_lines():
                         piece = json.loads(line).get("message", {}).get("content", "")
-                        if piece:
-                            parts.append(piece)
-                            yield piece
+                        if closed:     # a block closed at the edge of the last chunk: the whitespace after it goes too
+                            piece = piece.lstrip()
+                        if not piece:
+                            continue
+                        show, hold, closed = _shown(hold + piece)
+                        if show:
+                            parts.append(show)
+                            yield show
+                    if hold:     # never closed: pass it on, as the non-streaming path leaves it
+                        parts.append(hold)
+                        yield hold
             elif self.provider == "openrouter":
                 msgs = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + clean
                 for ev in self.client.chat.completions.create(model=self.model_name, messages=msgs, stream=True,

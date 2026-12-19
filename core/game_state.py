@@ -62,6 +62,7 @@ class GameState:
     language: str = "auto"           # auto | en | zh | yue
     god_mode: bool = False           # keeper & companions play along with the player, never block
     companion_style: str = "player"  # player (table register: intent+dialogue) | cinematic (prose)
+    reply_length: str = "normal"     # short | normal | long (how long the Keeper's replies run)
     turn_count: int = 0
     summary: str = ""
     messages: list = field(default_factory=list)         # [{role, name?, content}] sent to LLM (recent)

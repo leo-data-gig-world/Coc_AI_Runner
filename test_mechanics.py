@@ -247,7 +247,7 @@ e, st, hero = fresh()
 e.set_llm(llm)
 e.submit_action(hero.id, "I search the floor.")
 assert st.pending_roll["skill"] == "Spot Hidden" and st.pending_roll["difficulty"] == "hard" and st.pending_roll["bonus"] == 1
-assert "Spot Hidden roll" in llm.prompts[-1] and "STOP" in llm.prompts[-1], "narrate up to the tension only"
+assert "Spot Hidden roll" in llm.prompts[-1] and "stop there" in llm.prompts[-1], "narrate up to the tension only"
 n = len(llm.prompts)
 e.resolve_roll()
 assert not any("Player's action" in p for p in llm.prompts[n:]), "no referee on a roll outcome"

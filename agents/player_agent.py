@@ -10,7 +10,7 @@ import re
 
 from core import memory
 from core.llm_client import check_llm
-from core.keeper import build_state_block, language_block
+from core.keeper import build_state_block, language_block, last_rules
 
 RECENT = 10
 
@@ -111,7 +111,7 @@ loyalties above, and let your history colour what you notice.
             msgs.append({"role": role, "content": content})
         cue = (f"Respond to what was just said, {char.name}." if mode == "talk"
                else f"It is your moment to act, {char.name}.")
-        msgs.append({"role": "user", "content": cue})
+        msgs.append({"role": "user", "content": last_rules(state, cue, "Never write the player character's words, thoughts, feelings or decisions.")})   # language and conduct go last
 
         raw = check_llm(self.llm.chat(msgs, system_prompt=self._system_prompt(char, state, mode),
                                       temperature=0.8, max_tokens=350))

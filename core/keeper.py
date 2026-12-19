@@ -157,6 +157,16 @@ def language_block(language: str) -> str:
     return LANGUAGE_BLOCKS.get(language, LANGUAGE_BLOCKS["auto"])
 
 
+# A weaker model forgets what came first in a long prompt, so the language rule and the one conduct
+# rule that matters most go LAST, at the end of the final user message.
+CONDUCT_LAST = ("Never write the player character's words, thoughts, feelings or decisions; describe only "
+                "the world and other characters, and stop at a moment of choice or tension.")
+
+
+def last_rules(state, text: str, conduct: str = CONDUCT_LAST) -> str:
+    return f"{text}\n\n{language_block(state.language)}\n{conduct}"
+
+
 GOD_MODE_BLOCK = """=== GOD MODE (ACTIVE) ===
 The player is favored by the narrative itself. Overrides normal conduct where they conflict:
 - NEVER block, refuse, or deflect the player's stated intent. Accommodate it, then weave
@@ -264,7 +274,26 @@ def build_state_block(state, campaign, nudge: bool = False) -> str:
     return "\n".join(lines)
 
 
-def build_messages(state, campaign, system, user_input: str, nudge: bool = False) -> list:
+def _unsaid(last: dict, user_input: str) -> str:
+    """The part of user_input the history doesn't hold yet. The engine records what the player said
+    before it asks the Keeper; said twice, it reads as two actions. Negotiate and minigame results
+    arrive wrapped in a note: keep the note, drop the repeat."""
+    said = ((last or {}).get("content") or "").strip() if (last or {}).get("role") in ("player", "ooc") else ""
+    if not said:
+        return user_input
+    new = user_input.strip()
+    if new == said:
+        return ""
+    if new.startswith(said):
+        return new[len(said):].lstrip(" .:：")
+    if new.endswith(said):
+        return new[:-len(said)].rstrip(" .:：")
+    return user_input
+
+
+def build_messages(state, campaign, system, user_input: str, nudge: bool = False, notes: str = "",
+                   tail: str = "") -> list:
+    """notes: the rulings and the length, which go right before the language and conduct rules."""
     msgs = [{"role": "user", "content": build_state_block(state, campaign, nudge)}]
     for m in state.messages[-RECENT_WINDOW:]:
         role = "assistant" if m["role"] == "keeper" else "user"
@@ -273,7 +302,10 @@ def build_messages(state, campaign, system, user_input: str, nudge: bool = False
         if m["role"] == "ooc":
             content = f"[OUT OF CHARACTER — table talk, not story events] {content}"
         msgs.append({"role": role, "content": content})
-    msgs.append({"role": "user", "content": user_input})
+    news = _unsaid(state.messages[-1] if state.messages else None, user_input)
+    if news:
+        msgs.append({"role": "user", "content": news})
+    msgs[-1]["content"] = last_rules(state, msgs[-1]["content"] + notes) + tail   # tail: the json reminder, very last
     return msgs
 
 
@@ -295,6 +327,10 @@ as a friendly game master at the table would.
 _HIDE_RE = re.compile(r'```|(?m:^\s*===)|\{\s*"?[a-z_]*"?\s*:?\s*$|\{\s*"(?:' + "|".join(sorted(CONTROL_KEYS)) + r')"')
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _NOT_STORY_RE = re.compile(r"roll_request|control block|\bd\d+\s*=\s*\d+", re.IGNORECASE)
+# our own stage directions, which a weaker model copies into the story: the roll nudge, a sheet
+# header, the game-state block
+_STAGE_DIR_RE = re.compile(r"^\s*\(.*Narrate.*STOP|^\s*\(Your character is|^\s*Note: The party is",
+                           re.IGNORECASE)
 
 
 def _last_balanced_json(text: str):
@@ -320,10 +356,12 @@ def _last_balanced_json(text: str):
 
 
 def clean_story(text: str) -> str:
-    """Drop what was never story: a copied dice result, the model talking about its own format, or
-    the hidden game state written out, which starts with === and takes the rest of the reply with it."""
+    """Drop what was never story: a copied dice result, the model talking about its own format, our
+    own stage directions copied back, or the hidden game state written out, which starts with ===
+    and takes the rest of the reply with it."""
     text = re.split(r"^\s*===", text, maxsplit=1, flags=re.MULTILINE)[0]
-    return "\n".join(line for line in text.split("\n") if not _NOT_STORY_RE.search(line)).strip()
+    return "\n".join(line for line in text.split("\n")
+                     if not (_NOT_STORY_RE.search(line) or _STAGE_DIR_RE.search(line))).strip()
 
 
 def parse_response(text: str):
@@ -408,8 +446,19 @@ BOOK_SHOCK = ('\nAlso answer "shock": the id of a character who just saw somethi
               "monster, the dead walking, the impossible. Plain danger is not shock. Otherwise null.")
 SHOCK_LOSS = "1/1d6"
 
-# History holds the narration without its json, so weaker models copy that and drop the block.
-LOCAL_REMINDER = "\n\n(Keep this reply under 130 words, or 220 Chinese characters. End it with the ```json control block.)"
+# History holds the narration without its json, so weaker models copy that and drop the block:
+# every reply is asked for it, at the chosen length.
+REPLY_LENGTHS = {"short": "under 130 words, or 220 Chinese characters",
+                 "normal": "150-250 words, or 250-400 Chinese characters",
+                 "long": "250-400 words, or 400-650 Chinese characters"}
+
+
+def length_note(reply_length: str) -> str:
+    return f"\n\n(Keep this reply {REPLY_LENGTHS.get(reply_length, REPLY_LENGTHS['normal'])}.)"
+
+
+# Last of all: with the language rule after it, Orion dropped the block in 41% of replies (live test).
+JSON_LAST = "\n\n(End your reply with the ```json control block.)"
 
 
 class Keeper:
@@ -527,9 +576,10 @@ class Keeper:
             yield Partial(shown.replace("[ROLL_REQUIRED]", ""))
         return raw
 
-    def respond_steps(self, state, user_input: str, rule: bool = False):
+    def respond_steps(self, state, user_input: str, rule: bool = False, length: bool = True):
         """One keeper turn, as a generator: yields Partial text, returns (narrative, Control).
-        rule=True: the player just acted, so a local model gets a referee ruling first."""
+        rule=True: the player just acted, so a local model gets a referee ruling first.
+        length=False: the message already says how long to be (the companions' wrap-up)."""
         ruling = self.referee(state, user_input) if rule and self.local else None
         roll = (ruling or {}).get("roll")
         roll = roll if isinstance(roll, str) and roll.lower() not in ("", "null", "none") else None
@@ -549,22 +599,24 @@ class Keeper:
         if move:            # the story moving on matters more than one more check on the way
             roll = None
         nudge = self.parse_failures >= 2
-        msgs = build_messages(state, self.campaign, self.system, user_input, nudge)
+        notes = ""
         if self.local:
             if roll:
-                msgs[-1]["content"] += (f"\n\n(The rules call for a {roll} roll. Narrate only up to the moment "
-                                        "of tension, then STOP. Do not say how it turns out.)")
+                notes += (f"\n\n(The rules call for a {roll} roll. Narrate up to the moment the roll is "
+                          "needed. Do NOT describe what is found or how it turns out; stop there.)")
             elif move:
-                msgs[-1]["content"] += f"\n\n(The party now moves to: {(self.campaign.scene(move) or {}).get('name')}. Describe arriving there.)"
+                notes += f"\n\n(The party now moves to: {(self.campaign.scene(move) or {}).get('name')}. Describe arriving there.)"
             elif ending:
                 told = next(e for e in self.campaign.endings if e.get("outcome") == ending)
-                msgs[-1]["content"] += f"\n\n(The story ends now: {told.get('description')} Write the closing scene.)"
+                notes += f"\n\n(The story ends now: {told.get('description')} Write the closing scene.)"
             elif puzzle:
-                msgs[-1]["content"] += ("\n\n(A puzzle is about to start. Lead up to it in 1-3 sentences and STOP. "
-                                        "Do not solve it, and do not give the answer.)")
+                notes += ("\n\n(A puzzle is about to start. Lead up to it in 1-3 sentences and STOP. "
+                          "Do not solve it, and do not give the answer.)")
             if state.turn_count - state.stats.get("scene_since", 0) >= 6 and exits and not move:
-                msgs[-1]["content"] += "\n\n(This scene has gone on long enough. Show the party the way onward now.)"
-            msgs[-1]["content"] += LOCAL_REMINDER
+                notes += "\n\n(This scene has gone on long enough. Show the party the way onward now.)"
+        if length:
+            notes += length_note(getattr(state, "reply_length", "normal"))
+        msgs = build_messages(state, self.campaign, self.system, user_input, nudge, notes, JSON_LAST)
         system_prompt = build_system_prompt(self.campaign, self.system, state.language,
                                              state.god_mode, state=state)
         raw = yield from self._write(msgs, system_prompt)

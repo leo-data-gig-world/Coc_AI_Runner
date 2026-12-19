@@ -44,6 +44,7 @@ const ZH: Record<string, string> = {
   "Skip the 3D dice": "略過 3D 骰子", "Language": "敘事語言", "Interface": "介面語言", "AI companions": "AI 同伴",
   "Companion voice": "同伴語氣", "Narrated by Keeper": "由守秘人敘述", "Act when called": "被點名才行動", "Act every turn": "每回合行動",
   "Like a player": "像玩家", "Like a novel": "像小說", "😇 God mode": "😇 上帝模式", "➕ Add a character": "➕ 新增角色",
+  "Reply length": "回覆長度", "Short": "簡短", "Normal": "適中", "Long": "詳細",
   "Played by": "控制者", "Add": "新增", "🧪 Try a minigame": "🧪 試玩小遊戲", "🎲 Dice log": "🎲 擲骰紀錄", "📜 Export story": "📜 匯出故事",
   "Background music": "背景音樂", "Off": "關閉", "🔇 Turn on sound": "🔇 開啟聲音", "🔊 Sound on": "🔊 聲音已開啟",
   "In use": "使用中", "Remove": "移除", "Add model": "新增模型", "Looking at what this PC can run…": "正在檢查這部電腦……",
