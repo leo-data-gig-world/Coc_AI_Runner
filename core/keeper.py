@@ -291,7 +291,8 @@ def _unsaid(last: dict, user_input: str) -> str:
     return user_input
 
 
-def build_messages(state, campaign, system, user_input: str, nudge: bool = False, notes: str = "") -> list:
+def build_messages(state, campaign, system, user_input: str, nudge: bool = False, notes: str = "",
+                   tail: str = "") -> list:
     """notes: the rulings and the length, which go right before the language and conduct rules."""
     msgs = [{"role": "user", "content": build_state_block(state, campaign, nudge)}]
     for m in state.messages[-RECENT_WINDOW:]:
@@ -304,7 +305,7 @@ def build_messages(state, campaign, system, user_input: str, nudge: bool = False
     news = _unsaid(state.messages[-1] if state.messages else None, user_input)
     if news:
         msgs.append({"role": "user", "content": news})
-    msgs[-1]["content"] = last_rules(state, msgs[-1]["content"] + notes)
+    msgs[-1]["content"] = last_rules(state, msgs[-1]["content"] + notes) + tail   # tail: the json reminder, very last
     return msgs
 
 
@@ -453,8 +454,11 @@ REPLY_LENGTHS = {"short": "under 130 words, or 220 Chinese characters",
 
 
 def length_note(reply_length: str) -> str:
-    return (f"\n\n(Keep this reply {REPLY_LENGTHS.get(reply_length, REPLY_LENGTHS['normal'])}. "
-            "End it with the ```json control block.)")
+    return f"\n\n(Keep this reply {REPLY_LENGTHS.get(reply_length, REPLY_LENGTHS['normal'])}.)"
+
+
+# Last of all: with the language rule after it, Orion dropped the block in 41% of replies (live test).
+JSON_LAST = "\n\n(End your reply with the ```json control block.)"
 
 
 class Keeper:
@@ -612,7 +616,7 @@ class Keeper:
                 notes += "\n\n(This scene has gone on long enough. Show the party the way onward now.)"
         if length:
             notes += length_note(getattr(state, "reply_length", "normal"))
-        msgs = build_messages(state, self.campaign, self.system, user_input, nudge, notes)
+        msgs = build_messages(state, self.campaign, self.system, user_input, nudge, notes, JSON_LAST)
         system_prompt = build_system_prompt(self.campaign, self.system, state.language,
                                              state.god_mode, state=state)
         raw = yield from self._write(msgs, system_prompt)
