@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from core import minigames_catalog
-from core.llm_client import check_llm
+from core.llm_client import check_llm, is_local
 
 CONTROL_KEYS = {"roll_request", "stress_check", "hp_change", "clues_discovered",
                 "scene_transition", "characters_act", "minigame", "inventory_change", "ending"}
@@ -477,10 +477,6 @@ class Keeper:
         return check_llm(self.llm.chat(msgs, system_prompt=system_prompt, temperature=0.5,
                                        max_tokens=600)) or ""
 
-    @property
-    def local(self) -> bool:
-        return getattr(self.llm, "provider", "") == "ollama"
-
     def referee(self, state, action: str):
         """Ask one plain rules question before the story is written. Models that lose track of the
         rules while narrating answer this reliably. Returns a ruling dict, or None to carry on without."""
@@ -580,7 +576,7 @@ class Keeper:
         """One keeper turn, as a generator: yields Partial text, returns (narrative, Control).
         rule=True: the player just acted, so a local model gets a referee ruling first.
         length=False: the message already says how long to be (the companions' wrap-up)."""
-        ruling = self.referee(state, user_input) if rule and self.local else None
+        ruling = self.referee(state, user_input) if rule and is_local(self.llm) else None
         roll = (ruling or {}).get("roll")
         roll = roll if isinstance(roll, str) and roll.lower() not in ("", "null", "none") else None
         roll = None if (ruling or {}).get("risky") is False else roll
@@ -600,7 +596,7 @@ class Keeper:
             roll = None
         nudge = self.parse_failures >= 2
         notes = ""
-        if self.local:
+        if is_local(self.llm):
             if roll:
                 notes += (f"\n\n(The rules call for a {roll} roll. Narrate up to the moment the roll is "
                           "needed. Do NOT describe what is found or how it turns out; stop there.)")
@@ -621,12 +617,12 @@ class Keeper:
                                              state.god_mode, state=state)
         raw = yield from self._write(msgs, system_prompt)
         narrative, ctrl = parse_response(raw)
-        if self.local and not narrative:     # it only wrote out its notes: one more try
+        if is_local(self.llm) and not narrative:     # it only wrote out its notes: one more try
             raw = yield from self._write(msgs, system_prompt)
             narrative, ctrl = parse_response(raw)
         for i in self.campaign.all_clue_ids() | {s["id"] for s in self.campaign.scenes}:
             narrative = narrative.replace(i, i.replace("_", " "))    # an id said out loud reads as words
-        if self.local and not roll and ctrl.roll_request and (ruling or not rule):
+        if is_local(self.llm) and not roll and ctrl.roll_request and (ruling or not rule):
             who = state.get_character(ctrl.roll_request.get("character", "")) or state.active_character()
             if who and who.controller == "human":   # left alone, weaker models roll for everything
                 ctrl.roll_request = None
@@ -636,7 +632,7 @@ class Keeper:
                                  "bonus": ruling.get("bonus"), "penalty": ruling.get("penalty")}
         if move:
             ctrl.scene_transition = move
-        elif self.local and ctrl.scene_transition not in exits:      # weaker models skip ahead
+        elif is_local(self.llm) and ctrl.scene_transition not in exits:      # weaker models skip ahead
             ctrl.scene_transition = None
         if ending:
             ctrl.ending, ctrl.roll_request, ctrl.minigame = ending, None, None

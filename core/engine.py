@@ -11,7 +11,7 @@ from core import campaign as campaign_mod
 from core import memory
 from core.game_state import CharacterState, GameState, slugify, unique_id
 from core.keeper import Keeper
-from core.llm_client import LLMClient, check_llm
+from core.llm_client import LLMClient, check_llm, is_local
 from rules.base import parse_dice, validate_dice
 
 PROTAGONIST_YAML = Path(__file__).resolve().parent.parent / "data" / "agents" / "protagonist.yaml"
@@ -509,7 +509,7 @@ class Engine:
             rule, self._player_acted = self._player_acted, False
             narrative, ctrl = yield from self.keeper.respond_steps(self.state, input_text, rule=rule,
                                                                    length=length)
-            if self.keeper.local:
+            if is_local(self.keeper.llm):
                 self.keeper.bookkeep(self.state, narrative, ctrl, self.util_llm)
             if narrative:
                 self.state.messages.append({"role": "keeper", "content": narrative})
